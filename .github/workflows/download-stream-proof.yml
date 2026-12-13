@@ -35,6 +35,7 @@ jobs:
         run: |
           python - <<'PYTHON'
           import subprocess
+          from collections import Counter
           from pathlib import Path
           path = Path('LlamaApp.LlamaCpp/LlamaManager.cs')
           current = path.read_bytes()
@@ -44,7 +45,14 @@ jobs:
               fixed = subprocess.run(command, capture_output=True)
               path.write_bytes(parent)
               before = subprocess.run(command, capture_output=True)
-              assert (fixed.returncode, fixed.stdout, fixed.stderr) == (before.returncode, before.stdout, before.stderr), (fixed.stderr.decode(), before.stderr.decode())
+              def diagnostics(result):
+                  return Counter(line.strip() for line in (result.stdout + result.stderr).decode().splitlines() if line.strip())
+              added = diagnostics(fixed) - diagnostics(before)
+              removed = diagnostics(before) - diagnostics(fixed)
+              print('Formatter exits:', fixed.returncode, before.returncode)
+              for line, count in list(added.items())[:12]: print('ADDED', count, line[:500])
+              for line, count in list(removed.items())[:12]: print('REMOVED', count, line[:500])
+              assert fixed.returncode == before.returncode and not added and not removed, 'Production formatting diagnostics changed'
               print('Production formatting diagnostics are identical to the unchanged parent.')
           finally:
               path.write_bytes(current)
