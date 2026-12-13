@@ -31,6 +31,8 @@ foreach (var scenario in new[] { "broken-main", "broken-sidecar", "locked-main",
         var outcome = "success";
         try { LocalModelImport.Import(main, models); }
         catch (Exception ex) { outcome = ex.GetType().Name; }
+        locked?.Dispose();
+        locked = null;
         Console.WriteLine($"PROBE {scenario} sourceExists={File.Exists(damaged)} outcome={outcome} oldExists={File.Exists(oldMain)} oldUnchanged={(File.Exists(oldMain) && File.ReadAllBytes(oldMain).SequenceEqual(oldBytes))}");
     }
     finally
