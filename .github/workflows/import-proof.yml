@@ -39,7 +39,10 @@ jobs:
       - name: Verify repaired imports and existing behavior
         run: python .github/import-proof/verify.py fixed
       - name: Verify formatting
-        run: >
-          dotnet format whitespace LlamaApp.LlamaCpp.Tests/LlamaApp.LlamaCpp.Tests.csproj
-          --include LlamaApp.LlamaCpp/LocalModelImport.cs LlamaApp.LlamaCpp.Tests/LocalModelImportFailureTests.cs
-          --verify-no-changes --no-restore
+        if: always()
+        run: |
+          if ! dotnet format whitespace LlamaApp.LlamaCpp.Tests/LlamaApp.LlamaCpp.Tests.csproj --include LlamaApp.LlamaCpp/LocalModelImport.cs LlamaApp.LlamaCpp.Tests/LocalModelImportFailureTests.cs --verify-no-changes --no-restore; then
+            dotnet format whitespace LlamaApp.LlamaCpp.Tests/LlamaApp.LlamaCpp.Tests.csproj --include LlamaApp.LlamaCpp/LocalModelImport.cs LlamaApp.LlamaCpp.Tests/LocalModelImportFailureTests.cs --no-restore
+            git diff -- LlamaApp.LlamaCpp/LocalModelImport.cs LlamaApp.LlamaCpp.Tests/LocalModelImportFailureTests.cs
+            exit 1
+          fi
