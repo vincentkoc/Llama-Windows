@@ -1,0 +1,25 @@
+name: Model import failure proof
+
+on:
+  push:
+    branches: [ci/import-failure-preservation]
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 8
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68
+        with:
+          dotnet-version: '10.0.x'
+      - name: Probe native filesystem failures
+        run: dotnet run --project .github/import-proof/Probe.csproj -c Release
