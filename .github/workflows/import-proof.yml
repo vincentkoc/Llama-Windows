@@ -18,6 +18,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -25,5 +29,17 @@ jobs:
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68
         with:
           dotnet-version: '10.0.x'
-      - name: Probe native filesystem failures
-        run: dotnet run --project .github/import-proof/Probe.csproj -c Release
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-${{ runner.arch }}-nuget-${{ hashFiles('**/*.csproj', '**/global.json') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-nuget-
+      - name: Reproduce failed imports on the unchanged parent
+        run: python .github/import-proof/verify.py baseline
+      - name: Verify repaired imports and existing behavior
+        run: python .github/import-proof/verify.py fixed
+      - name: Verify formatting
+        run: >
+          dotnet format whitespace LlamaApp.LlamaCpp.Tests/LlamaApp.LlamaCpp.Tests.csproj
+          --include LlamaApp.LlamaCpp/LocalModelImport.cs LlamaApp.LlamaCpp.Tests/LocalModelImportFailureTests.cs
+          --verify-no-changes --no-restore

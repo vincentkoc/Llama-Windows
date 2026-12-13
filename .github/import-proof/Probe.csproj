@@ -6,7 +6,6 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../LlamaApp.LlamaCpp/LocalModelImport.cs" Link="LocalModelImport.cs" />
-    <Compile Include="../../LlamaApp.Common/DiskSpace.cs" Link="DiskSpace.cs" />
+    <ProjectReference Include="../../LlamaApp.LlamaCpp/LlamaApp.LlamaCpp.csproj" />
   </ItemGroup>
 </Project>
