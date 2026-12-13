@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 3
+          fetch-depth: 1
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68
         with:
           dotnet-version: '10.0.x'
@@ -21,6 +21,7 @@ jobs:
         run: |
           set -euo pipefail
           base=b7280b679d2eccdf0793ad0a094b846853cb2692
+          git fetch --no-tags --depth=1 origin "$base"
           for file in LlamaApp.LlamaCpp/LlamaManager.cs LlamaApp.LlamaCpp/ModelFileLocator.cs; do
             git show "$base:$file" > "$file"
           done
