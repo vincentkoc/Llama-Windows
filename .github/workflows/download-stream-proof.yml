@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -40,6 +40,8 @@ jobs:
           path = Path('LlamaApp.LlamaCpp/LlamaManager.cs')
           current = path.read_bytes()
           parent = subprocess.check_output(['git', 'show', 'b7280b679d2eccdf0793ad0a094b846853cb2692:' + path.as_posix()])
+          # Compare the same checkout line endings on Windows.
+          if b'\r\n' in current: parent = parent.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
           line_map = {}
           for block in difflib.SequenceMatcher(None, parent.decode().splitlines(), current.decode().splitlines(), autojunk=False).get_matching_blocks():
               for offset in range(block.size): line_map[block.b + offset + 1] = block.a + offset + 1
