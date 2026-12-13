@@ -34,21 +34,27 @@ jobs:
       - name: Compare production formatting against the parent
         run: |
           python - <<'PYTHON'
-          import subprocess
+          import subprocess, difflib, re
           from collections import Counter
           from pathlib import Path
           path = Path('LlamaApp.LlamaCpp/LlamaManager.cs')
           current = path.read_bytes()
           parent = subprocess.check_output(['git', 'show', 'b7280b679d2eccdf0793ad0a094b846853cb2692:' + path.as_posix()])
+          line_map = {}
+          for block in difflib.SequenceMatcher(None, parent.decode().splitlines(), current.decode().splitlines(), autojunk=False).get_matching_blocks():
+              for offset in range(block.size): line_map[block.b + offset + 1] = block.a + offset + 1
           command = ['dotnet', 'format', 'whitespace', 'LlamaApp.LlamaCpp/LlamaApp.LlamaCpp.csproj', '--include', path.as_posix(), '--verify-no-changes', '--no-restore', '--verbosity', 'quiet']
           try:
               fixed = subprocess.run(command, capture_output=True)
               path.write_bytes(parent)
               before = subprocess.run(command, capture_output=True)
-              def diagnostics(result):
-                  return Counter(line.strip() for line in (result.stdout + result.stderr).decode().splitlines() if line.strip())
-              added = diagnostics(fixed) - diagnostics(before)
-              removed = diagnostics(before) - diagnostics(fixed)
+              def diagnostics(result, remap=False):
+                  lines = (result.stdout + result.stderr).decode().splitlines()
+                  if remap:
+                      lines = [re.sub(r'(LlamaManager\.cs)\((\d+),(\d+)\)', lambda m: f'{m[1]}({line_map.get(int(m[2]), "changed-" + m[2])},{m[3]})', line) for line in lines]
+                  return Counter(line.strip() for line in lines if line.strip())
+              added = diagnostics(fixed, True) - diagnostics(before)
+              removed = diagnostics(before) - diagnostics(fixed, True)
               print('Formatter exits:', fixed.returncode, before.returncode)
               for line, count in list(added.items())[:12]: print('ADDED', count, line[:500])
               for line, count in list(removed.items())[:12]: print('REMOVED', count, line[:500])
