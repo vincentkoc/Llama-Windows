@@ -1,0 +1,66 @@
+name: Cache regression proof
+on:
+  push:
+    branches: [ci/cache-regression-228]
+permissions:
+  contents: read
+jobs:
+  cache:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68
+        with:
+          dotnet-version: '10.0.x'
+      - name: Restore locked dependencies
+        run: dotnet restore LlamaApp.LlamaCpp.Tests/LlamaApp.LlamaCpp.Tests.csproj --locked-mode
+      - name: Reproduce on upstream source
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=b7280b679d2eccdf0793ad0a094b846853cb2692
+          for file in LlamaApp.LlamaCpp/LlamaManager.cs LlamaApp.LlamaCpp/ModelFileLocator.cs; do
+            git show "$base:$file" > "$file"
+          done
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('LlamaApp.LlamaCpp.Tests/ModelFilePathResolutionTests.cs')
+          text = p.read_text()
+          line = '            Assert.Equal(cache, ModelFileLocator.DefaultCacheRoots(cache)[0]);\n'
+          assert text.count(line) == 1
+          p.write_text(text.replace(line, ''))
+          PY
+          set +e
+          dotnet test LlamaApp.LlamaCpp.Tests/LlamaApp.LlamaCpp.Tests.csproj -c Release --no-restore --filter FullyQualifiedName~Configured_Cache_Models_Keep_Their_Context_Presets --logger 'trx;LogFileName=baseline.trx' --results-directory "$RUNNER_TEMP/baseline"
+          result=$?
+          set -e
+          test "$result" -ne 0
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          import xml.etree.ElementTree as ET
+          path = Path(os.environ['RUNNER_TEMP']) / 'baseline' / 'baseline.trx'
+          root = ET.parse(path).getroot()
+          results = [e for e in root.iter() if e.tag.endswith('UnitTestResult')]
+          assert len(results) == 1, results
+          result = results[0]
+          assert result.attrib['outcome'] == 'Failed', result.attrib
+          assert result.attrib['testName'].endswith('Configured_Cache_Models_Keep_Their_Context_Presets')
+          message = '\n'.join(e.text or '' for e in result.iter() if e.tag.endswith('Message'))
+          assert 'Assert.Equal' in message and 'null' in message, message
+          print('Confirmed baseline failure: configured cache resolves to null')
+          PY
+      - name: Check fixed source and sibling contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD LlamaApp.LlamaCpp/LlamaManager.cs LlamaApp.LlamaCpp/ModelFileLocator.cs LlamaApp.LlamaCpp.Tests/ModelFilePathResolutionTests.cs
+          dotnet test LlamaApp.LlamaCpp.Tests/LlamaApp.LlamaCpp.Tests.csproj -c Release --no-restore --filter 'FullyQualifiedName~ModelFilePathResolutionTests|FullyQualifiedName~GhostPresetFilterTests|FullyQualifiedName~ModelIdSafetyTests' --logger 'trx;LogFileName=fixed.trx' --results-directory "$RUNNER_TEMP/fixed"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: cache-regression-results
+          path: ${{ runner.temp }}/**/*.trx
+          retention-days: 3
