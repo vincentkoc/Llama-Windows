@@ -1,0 +1,98 @@
+name: Model operation timeout proof
+
+on:
+  push:
+    branches: [ci/model-operation-timeouts]
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 8
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-${{ runner.arch }}-nuget-${{ hashFiles('**/*.csproj', '**/global.json') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-nuget-
+      - name: Prove the unchanged parent fails only the two deadline cases
+        run: |
+          python - <<'PYTHON'
+          from pathlib import Path
+          import subprocess, xml.etree.ElementTree as ET
+          source = Path('LlamaApp.LlamaCpp/LlamaManager.cs')
+          fixed = source.read_bytes()
+          try:
+              source.write_bytes(subprocess.check_output(['git', 'show', 'b7280b679d2eccdf0793ad0a094b846853cb2692:' + source.as_posix()]))
+              result = subprocess.run(['dotnet', 'test', 'LlamaApp.LlamaCpp.Tests/LlamaApp.LlamaCpp.Tests.csproj', '-c', 'Release', '-p:RestoreLockedMode=true', '--filter', 'FullyQualifiedName~LlamaManagerModelOperationTests', '--logger', 'trx;LogFileName=operation-baseline.trx', '--logger', 'console;verbosity=normal'])
+              reports = list(Path('LlamaApp.LlamaCpp.Tests/TestResults').glob('operation-baseline.trx'))
+              assert len(reports) == 1, 'Missing baseline TRX'
+              root = ET.parse(reports[0]).getroot()
+              tests = root.findall('.//{*}UnitTestResult')
+              failed = [test for test in tests if test.attrib['outcome'] == 'Failed']
+              passed = [test for test in tests if test.attrib['outcome'] == 'Passed']
+              assert result.returncode != 0 and len(failed) == 2 and len(passed) == 8, 'Unexpected baseline results'
+              assert all('Request_Deadline_Returns_Failure' in test.attrib['testName'] for test in failed), 'Unexpected failing cases'
+              print('Verified baseline: two deadline failures, eight passing controls.')
+          finally:
+              source.write_bytes(fixed)
+          PYTHON
+      - name: Test fixed model operations
+        run: >
+          dotnet test LlamaApp.LlamaCpp.Tests/LlamaApp.LlamaCpp.Tests.csproj
+          -c Release -p:RestoreLockedMode=true
+          --filter FullyQualifiedName~LlamaManagerModelOperationTests
+          --logger "trx;LogFileName=operation-fixed.trx"
+          --logger "console;verbosity=normal"
+      - name: Restore formatter dependencies
+        run: dotnet restore LlamaApp.LlamaCpp.Tests/LlamaApp.LlamaCpp.Tests.csproj -p:RestoreLockedMode=true
+      - name: Compare production formatting against the parent
+        run: |
+          python - <<'PYTHON'
+          import subprocess, difflib, re
+          from collections import Counter
+          from pathlib import Path
+          path = Path('LlamaApp.LlamaCpp/LlamaManager.cs')
+          current = path.read_bytes()
+          parent = subprocess.check_output(['git', 'show', 'b7280b679d2eccdf0793ad0a094b846853cb2692:' + path.as_posix()])
+          # Compare the same checkout line endings on Windows.
+          if b'\r\n' in current: parent = parent.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+          line_map = {}
+          for block in difflib.SequenceMatcher(None, parent.decode().splitlines(), current.decode().splitlines(), autojunk=False).get_matching_blocks():
+              for offset in range(block.size): line_map[block.b + offset + 1] = block.a + offset + 1
+          command = ['dotnet', 'format', 'whitespace', 'LlamaApp.LlamaCpp/LlamaApp.LlamaCpp.csproj', '--include', path.as_posix(), '--verify-no-changes', '--no-restore', '--verbosity', 'quiet']
+          try:
+              fixed = subprocess.run(command, capture_output=True)
+              path.write_bytes(parent)
+              before = subprocess.run(command, capture_output=True)
+              def diagnostics(result, remap=False):
+                  lines = (result.stdout + result.stderr).decode().splitlines()
+                  if remap:
+                      lines = [re.sub(r'(LlamaManager\.cs)\((\d+),(\d+)\)', lambda m: f'{m[1]}({line_map.get(int(m[2]), "changed-" + m[2])},{m[3]})', line) for line in lines]
+                  return Counter(line.strip() for line in lines if line.strip())
+              added = diagnostics(fixed, True) - diagnostics(before)
+              removed = diagnostics(before) - diagnostics(fixed, True)
+              print('Formatter exits:', fixed.returncode, before.returncode)
+              for line, count in list(added.items())[:12]: print('ADDED', count, line[:500])
+              for line, count in list(removed.items())[:12]: print('REMOVED', count, line[:500])
+              assert fixed.returncode == before.returncode and not added and not removed, 'Production formatting diagnostics changed'
+              print('Production formatting diagnostics are identical to the unchanged parent.')
+          finally:
+              path.write_bytes(current)
+          PYTHON
+      - name: Check new test formatting
+        run: dotnet format whitespace LlamaApp.LlamaCpp.Tests/LlamaApp.LlamaCpp.Tests.csproj --include LlamaApp.LlamaCpp.Tests/LlamaManagerModelOperationTests.cs --verify-no-changes --no-restore
