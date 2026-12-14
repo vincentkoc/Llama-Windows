@@ -2,7 +2,7 @@ name: Model import failure proof
 
 on:
   push:
-    branches: [ci/import-failure-preservation]
+    branches: [ci/import-layout-preservation]
 
 permissions:
   contents: read
@@ -36,6 +36,8 @@ jobs:
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-nuget-
       - name: Reproduce failed imports on the unchanged parent
         run: python .github/import-proof/verify.py baseline
+      - name: Reproduce conflicting layouts on the previous fix
+        run: python .github/import-proof/verify.py layout-baseline
       - name: Verify repaired imports and existing behavior
         run: python .github/import-proof/verify.py fixed
       - name: Verify formatting
